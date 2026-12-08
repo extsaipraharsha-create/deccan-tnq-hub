@@ -33,3 +33,8 @@ dist-ssr
 
 .vercel
 .vercel/output
+
+# Environment files - never commit (values live in Vercel env settings)
+.env
+.env.*
+!.env.example

@@ -16,6 +16,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { isTeamRole } from "@/lib/tnq/types";
 import { WorklogReport } from "@/components/tnq/WorklogReport";
 import {
@@ -97,30 +98,39 @@ function QualityPage() {
   const [activeUserIds, setActiveUserIds] = useState<Set<string>>(new Set());
 
   async function load() {
-    const [{ data: sc }, { data: is }, { data: pr }, { data: pj }, { data: ur }] =
-      await Promise.all([
-        supabase.from("quality_scores").select("*").order("review_date", { ascending: false }),
-        supabase.from("quality_issues").select("*").order("date", { ascending: false }),
-        supabase.from("profiles").select("id,name,email,photo_url"),
-        supabase
-          .from("projects")
-          .select("id,name,status,audience_type,version,tasking_live,current_owner_ids,emoji_icon")
-          .order("name"),
-        supabase.from("user_roles").select("user_id,role,status"),
-      ]);
-    setScores((sc as any) ?? []);
-    setIssues((is as any) ?? []);
-    setProfiles((pr as any) ?? []);
-    setProjects((pj as any) ?? []);
+    const [
+      { data: sc, error: scErr },
+      { data: is, error: isErr },
+      { data: pr, error: prErr },
+      { data: pj, error: pjErr },
+      { data: ur, error: urErr },
+    ] = await Promise.all([
+      supabase.from("quality_scores").select("*").order("review_date", { ascending: false }),
+      supabase.from("quality_issues").select("*").order("date", { ascending: false }),
+      supabase.from("profiles").select("id,name,email,photo_url"),
+      supabase
+        .from("projects")
+        .select("id,name,status,audience_type,version,tasking_live,current_owner_ids,emoji_icon")
+        .order("name"),
+      supabase.from("user_roles").select("user_id,role,status"),
+    ]);
+    if (!anyFailed("quality_scores", scErr)) setScores((sc as any) ?? []);
+    if (!anyFailed("quality_issues", isErr)) setIssues((is as any) ?? []);
+    if (!anyFailed("profiles", prErr)) setProfiles((pr as any) ?? []);
+    if (!anyFailed("projects", pjErr)) setProjects((pj as any) ?? []);
     // "Active" = pickable right now, not just "has a role row" - a still
     // pending (not yet approved) or suspended account shouldn't show up in
     // the contributor pickers or the By Person tab.
-    const roleRows = (ur as { user_id: string; role: string; status: string }[]) ?? [];
-    setActiveUserIds(
-      new Set(
-        roleRows.filter((r) => r.role !== "pending" && r.status === "active").map((r) => r.user_id),
-      ),
-    );
+    if (!anyFailed("user_roles", urErr)) {
+      const roleRows = (ur as { user_id: string; role: string; status: string }[]) ?? [];
+      setActiveUserIds(
+        new Set(
+          roleRows
+            .filter((r) => r.role !== "pending" && r.status === "active")
+            .map((r) => r.user_id),
+        ),
+      );
+    }
   }
   useEffect(() => {
     load();

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { useActiveProfiles } from "@/lib/tnq/use-active-profiles";
 import { isTeamRole } from "@/lib/tnq/types";
 import {
@@ -63,14 +64,15 @@ function NewcomersPage() {
   const [form, setForm] = useState<Partial<Resource>>({});
 
   async function load() {
-    const [{ data: p }, { data: pr }, { data: r }] = await Promise.all([
-      supabase.from("projects").select("id,name,emoji_icon,audience_type").order("name"),
-      supabase.from("profiles").select("id,name,email,photo_url"),
-      (supabase.from("newcomer_resources" as any) as any).select("*"),
-    ]);
-    setProjects((p as any) ?? []);
-    setProfiles((pr as any) ?? []);
-    setResources((r as any) ?? []);
+    const [{ data: p, error: pErr }, { data: pr, error: prErr }, { data: r, error: rErr }] =
+      await Promise.all([
+        supabase.from("projects").select("id,name,emoji_icon,audience_type").order("name"),
+        supabase.from("profiles").select("id,name,email,photo_url"),
+        (supabase.from("newcomer_resources" as any) as any).select("*"),
+      ]);
+    if (!anyFailed("projects", pErr)) setProjects((p as any) ?? []);
+    if (!anyFailed("profiles", prErr)) setProfiles((pr as any) ?? []);
+    if (!anyFailed("newcomer_resources", rErr)) setResources((r as any) ?? []);
   }
   useEffect(() => {
     load();

@@ -4,6 +4,7 @@ import { PageHeader, Card, EmptyState, Badge } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { TrendingUp, Award } from "lucide-react";
 
 interface Prog {
@@ -28,7 +29,7 @@ function MyProgressPage() {
 
   const load = async () => {
     if (!user) return;
-    const [{ data: p }, { data: a }] = await Promise.all([
+    const [{ data: p, error: pErr }, { data: a, error: aErr }] = await Promise.all([
       supabase
         .from("contributor_progress")
         .select("*")
@@ -40,8 +41,8 @@ function MyProgressPage() {
         .eq("contributor_id", user.id)
         .order("earned_at", { ascending: false }),
     ]);
-    setProgress((p as Prog[]) ?? []);
-    setAchievements((a as Achievement[]) ?? []);
+    if (!anyFailed("contributor_progress", pErr)) setProgress((p as Prog[]) ?? []);
+    if (!anyFailed("contributor_achievements", aErr)) setAchievements((a as Achievement[]) ?? []);
     setLoading(false);
   };
   useEffect(() => {

@@ -4,6 +4,7 @@ import { PageHeader, Card, Button, Badge } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { CheckCircle2, Circle } from "lucide-react";
 
 const STAGES = [
@@ -24,11 +25,18 @@ function OnboardingPage() {
   async function load() {
     if (!user) return;
     if (!loadedOnce.current) setLoading(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("contributors")
       .select("onboarding_stage,onboarding_status")
       .eq("id", user.id)
       .maybeSingle();
+    // A failed read (e.g. 401 mid token refresh) returns data: null too -
+    // that must not be mistaken for "no contributor row yet" and trigger
+    // the insert below. Keep the current stage and retry on the next poll.
+    if (anyFailed("contributor onboarding", error)) {
+      setLoading(false);
+      return;
+    }
     if (data) {
       setStage((data as any).onboarding_stage);
       setStatus((data as any).onboarding_status);

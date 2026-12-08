@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { supabase } from "@/integrations/supabase/client";
 import { Confetti } from "@/components/tnq/Confetti";
 import { ReactionBar, type Reaction } from "@/components/tnq/ReactionBar";
@@ -222,7 +223,12 @@ function WallOfExcellence({
 
   const load = async () => {
     const windowStartIso = new Date(Date.now() - RECOGNITION_WINDOW_MS).toISOString();
-    const [{ data: p }, { data: r }, { data: rx }, { data: pf }] = await Promise.all([
+    const [
+      { data: p, error: pErr },
+      { data: r, error: rErr },
+      { data: rx, error: rxErr },
+      { data: pf, error: pfErr },
+    ] = await Promise.all([
       (supabase as any)
         .from("recognition_posts")
         .select("*")
@@ -233,6 +239,10 @@ function WallOfExcellence({
       (supabase as any).from("recognition_reactions").select("*"),
       supabase.from("profiles").select("id,name,email"),
     ]);
+    // Posts, recipients, reactions and names render together as one wall,
+    // so a failure in any of them skips this refresh entirely (keeps what's
+    // showing) rather than blanking the wall or showing posts without names.
+    if (anyFailed("Wall of Excellence", pErr, rErr, rxErr, pfErr)) return;
     const nextPosts = (p as Post[]) ?? [];
     // Fire confetti when a post neither the poster nor anyone else has
     // "seen" on this screen yet shows up — i.e. for viewers watching the
@@ -464,7 +474,11 @@ function ContributorDash({ dose }: { dose: string }) {
 
   const load = async () => {
     if (!user) return;
-    const [{ data: prog }, { data: scores }, { data: contrib }] = await Promise.all([
+    const [
+      { data: prog, error: progErr },
+      { data: scores, error: scoresErr },
+      { data: contrib, error: contribErr },
+    ] = await Promise.all([
       supabase.from("contributor_progress").select("status").eq("contributor_id", user.id),
       supabase
         .from("quality_scores")
@@ -474,14 +488,18 @@ function ContributorDash({ dose }: { dose: string }) {
         .limit(1),
       supabase.from("contributors").select("projects").eq("id", user.id).maybeSingle(),
     ]);
+    // Any failed piece would read as 0 on a stat card - keep the current
+    // numbers and let the next poll try again instead.
+    if (anyFailed("contributor stats", progErr, scoresErr, contribErr)) return;
     const projectIds: string[] = contrib?.projects ?? [];
     let activeProjectCount = 0;
     if (projectIds.length > 0) {
-      const { count } = await supabase
+      const { count, error: countErr } = await supabase
         .from("projects")
         .select("id", { count: "exact", head: true })
         .in("id", projectIds)
         .eq("status", "active");
+      if (anyFailed("contributor active projects", countErr)) return;
       activeProjectCount = count ?? 0;
     }
     setStats({
@@ -573,13 +591,14 @@ function SmeDash({ dose }: { dose: string }) {
 
   const load = async () => {
     if (!user) return;
-    const [{ count: projCount }, { data: contribs }] = await Promise.all([
-      supabase
-        .from("projects")
-        .select("id", { count: "exact", head: true })
-        .eq("sme_owner_id", user.id),
-      supabase.from("contributors").select("id").eq("sme_id", user.id),
-    ]);
+    const [{ count: projCount, error: projErr }, { data: contribs, error: contribsErr }] =
+      await Promise.all([
+        supabase
+          .from("projects")
+          .select("id", { count: "exact", head: true })
+          .eq("sme_owner_id", user.id),
+        supabase.from("contributors").select("id").eq("sme_id", user.id),
+      ]);
     const ids = (contribs ?? []).map((c) => c.id);
     // (Removed Avg quality / Onboarding % stat cards per request)
     // Remaining SME stats are computed below for:
@@ -591,17 +610,22 @@ function SmeDash({ dose }: { dose: string }) {
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const sevenDaysAgoISO = sevenDaysAgo.toISOString();
 
-    const { count: activeCount } = await supabase
+    const { count: activeCount, error: activeErr } = await supabase
       .from("contributors")
       .select("id", { count: "exact", head: true })
       .neq("onboarding_status", "not_started");
 
-    const { count: openWeekCount } = await supabase
+    const { count: openWeekCount, error: openWeekErr } = await supabase
       .from("quality_issues")
       .select("id", { count: "exact", head: true })
       .eq("status", "open")
-      .gte("created_at", sevenDaysAgoISO);
+      // quality_issues has no created_at column - its "logged at" timestamp
+      // is `date` (DEFAULT now() on insert). Filtering on created_at made
+      // PostgREST reject every call with a 400, so this card always read 0.
+      .gte("date", sevenDaysAgoISO);
 
+    // A failed count would show as 0 - keep the current numbers instead.
+    if (anyFailed("SME stats", projErr, contribsErr, activeErr, openWeekErr)) return;
     setStats({
       projects: projCount ?? 0,
       contributors: ids.length,
@@ -685,6 +709,20 @@ function AdminDash({ dose }: { dose: string }) {
       supabase.from("quality_scores").select("score"),
     ]);
 
+    // A failed count would show as 0 - keep the current numbers instead.
+    if (
+      anyFailed(
+        "admin stats",
+        activeProj.error,
+        totalProj.error,
+        members.error,
+        issues.error,
+        pending.error,
+        prog.error,
+        scores.error,
+      )
+    )
+      return;
     const total = prog.data?.length ?? 0;
     const done = prog.data?.filter((p) => p.status === "complete").length ?? 0;
     const onb = total ? Math.round((done / total) * 100) : 0;

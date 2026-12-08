@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { PageHeader, Card, EmptyState, Input, Select, Badge, Button } from "@/components/tnq/ui";
 import { Shield, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -36,16 +37,20 @@ function UsersPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const { data: roles } = await supabase
+    const { data: roles, error: rolesErr } = await supabase
       .from("user_roles")
       .select("user_id,role,status")
       .order("created_at", { ascending: false });
     const ids = (roles ?? []).map((r) => r.user_id).filter((id): id is string => id != null);
-    const { data: profiles } = ids.length
+    const { data: profiles, error: profilesErr } = ids.length
       ? await supabase.from("profiles").select("id,name,email,photo_url").in("id", ids)
-      : { data: [] as any[] };
-    const pmap = new Map((profiles ?? []).map((p: any) => [p.id, p]));
-    setRows((roles ?? []).map((r: any) => ({ ...r, profile: pmap.get(r.user_id) ?? null })));
+      : { data: [] as any[], error: null };
+    // Rows join roles with names, so either failing keeps the current list
+    // (an empty list here would look like every user was removed).
+    if (!anyFailed("admin users", rolesErr, profilesErr)) {
+      const pmap = new Map((profiles ?? []).map((p: any) => [p.id, p]));
+      setRows((roles ?? []).map((r: any) => ({ ...r, profile: pmap.get(r.user_id) ?? null })));
+    }
     setLoading(false);
     loadedOnce.current = true;
   }

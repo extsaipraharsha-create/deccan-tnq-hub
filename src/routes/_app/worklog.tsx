@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
-import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { useAutoRefresh, type RefreshGuard } from "@/lib/tnq/use-auto-refresh";
+import { okData, okOrNull } from "@/lib/tnq/query-result";
 import { enablePushReminders, isPushSupported } from "@/lib/tnq/push";
 import { undoableAction } from "@/lib/tnq/confirm-toast";
 import { isTeamRole } from "@/lib/tnq/types";
@@ -449,18 +450,23 @@ function WorkLogPage() {
     setShowPushPrompt(false);
   }
 
-  async function load() {
+  async function load(guard?: RefreshGuard) {
     const activityWindowIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const [e, { data: p }, { data: pr }, { data: dl }, { data: cm }, { data: ur }, sh, ac] =
+    const [e, pRes, prRes, dlRes, cmRes, urRes, sh, ac] =
       await Promise.all([
         // Paginated: the main feed's entry list must never silently lose
         // rows just because the table grew past PostgREST's default cap.
-        fetchAllPages<Entry>((from, to) =>
-          (supabase as any)
-            .from("work_log_entries")
-            .select("*")
-            .order("created_at", { ascending: false })
-            .range(from, to),
+        // okOrNull: a failed page resolves to null (logged) instead of
+        // rejecting, so it can't abort the other pieces of this load.
+        okOrNull(
+          fetchAllPages<Entry>((from, to) =>
+            (supabase as any)
+              .from("work_log_entries")
+              .select("*")
+              .order("created_at", { ascending: false })
+              .range(from, to),
+          ),
+          "work_log_entries",
         ),
         supabase.from("profiles").select("id,name,email,photo_url"),
         supabase.from("projects").select("id,name,emoji_icon"),
@@ -479,49 +485,70 @@ function WorkLogPage() {
         // Activity-only reads: newest-first and capped to the last 30 days
         // (the heatmap only ever looks at the last 7), paginated for the
         // same reason as entries above.
-        fetchAllPages<StatusHistoryRow>((from, to) =>
-          (supabase as any)
-            .from("work_log_entry_status_history")
-            .select("entry_id,changed_by,changed_at")
-            .gte("changed_at", activityWindowIso)
-            .order("changed_at", { ascending: false })
-            .range(from, to),
+        okOrNull(
+          fetchAllPages<StatusHistoryRow>((from, to) =>
+            (supabase as any)
+              .from("work_log_entry_status_history")
+              .select("entry_id,changed_by,changed_at")
+              .gte("changed_at", activityWindowIso)
+              .order("changed_at", { ascending: false })
+              .range(from, to),
+          ),
+          "work_log_entry_status_history",
         ),
-        fetchAllPages<ActivityComment>((from, to) =>
-          (supabase as any)
-            .from("work_log_comments")
-            .select("author_id,created_at")
-            .gte("created_at", activityWindowIso)
-            .order("created_at", { ascending: false })
-            .range(from, to),
+        okOrNull(
+          fetchAllPages<ActivityComment>((from, to) =>
+            (supabase as any)
+              .from("work_log_comments")
+              .select("author_id,created_at")
+              .gte("created_at", activityWindowIso)
+              .order("created_at", { ascending: false })
+              .range(from, to),
+          ),
+          "work_log_comments (activity)",
         ),
       ]);
-    setEntries(e);
-    setProfiles((p as any) ?? []);
-    setProjects((pr as any) ?? []);
-    setDelayLogs((dl as DelayLog[]) ?? []);
-    setComments((cm as Comment[]) ?? []);
-    setStatusHistory(sh);
-    setActivityComments(ac);
-    const roleRows = (ur as { user_id: string; role: string; status: string }[]) ?? [];
-    // "Active" here means pickable/mentionable right now, not just "has a
-    // role row" - a still-pending (not yet approved) or suspended account
-    // has a row too, but can't access the app, so it shouldn't show up as
-    // someone you can @mention or assign a review to.
-    setActiveUserIds(
-      new Set(
-        roleRows.filter((r) => r.role !== "pending" && r.status === "active").map((r) => r.user_id),
-      ),
-    );
-    setRoleByUser(new Map(roleRows.map((r) => [r.user_id, r.role])));
+    // A newer refresh started, or a realtime event updated state after this
+    // load began: these rows are older than what's on screen - drop them.
+    if (guard && !guard.isCurrent()) return;
+    // Each piece is replaced only when its own query succeeded; a failed
+    // piece keeps what's already on screen instead of blanking.
+    const p = okData(pRes, "profiles");
+    const pr = okData(prRes, "projects");
+    const dl = okData(dlRes, "work_log_delay_log");
+    const cm = okData(cmRes, "work_log_comments");
+    const ur = okData(urRes, "user_roles");
+    if (e) setEntries(e);
+    if (p) setProfiles(p as any);
+    if (pr) setProjects(pr as any);
+    if (dl) setDelayLogs(dl as DelayLog[]);
+    if (cm) setComments(cm as Comment[]);
+    if (sh) setStatusHistory(sh);
+    if (ac) setActivityComments(ac);
+    if (ur) {
+      const roleRows = ur as { user_id: string; role: string; status: string }[];
+      // "Active" here means pickable/mentionable right now, not just "has a
+      // role row" - a still-pending (not yet approved) or suspended account
+      // has a row too, but can't access the app, so it shouldn't show up as
+      // someone you can @mention or assign a review to.
+      setActiveUserIds(
+        new Set(
+          roleRows
+            .filter((r) => r.role !== "pending" && r.status === "active")
+            .map((r) => r.user_id),
+        ),
+      );
+      setRoleByUser(new Map(roleRows.map((r) => [r.user_id, r.role])));
+    }
   }
-  useEffect(() => {
-    load();
-  }, []);
   // Backstop in case the realtime subscription below doesn't fire (e.g. the
   // table isn't in the DB's realtime publication) — polling + focus refetch
-  // still keeps this page current.
-  useAutoRefresh(load);
+  // still keeps this page current. The initial load goes through the same
+  // guarded `refresh`, so it can't overlap with the first poll either.
+  const { refresh: refreshWorklog, invalidate: invalidateWorklogLoad } = useAutoRefresh(load);
+  useEffect(() => {
+    refreshWorklog();
+  }, [refreshWorklog]);
 
   // Realtime subscription
   useEffect(() => {
@@ -531,8 +558,17 @@ function WorkLogPage() {
         "postgres_changes",
         { event: "*", schema: "public", table: "work_log_entries" },
         (payload: any) => {
+          // This event is newer than whatever an in-flight poll fetched;
+          // mark that poll stale so it can't put the pre-event rows back.
+          invalidateWorklogLoad();
           if (payload.eventType === "INSERT") {
-            setEntries((prev) => [payload.new as Entry, ...prev]);
+            // De-dupe by id: a poll may already have brought this row in.
+            setEntries((prev) => {
+              const row = payload.new as Entry;
+              return prev.some((e) => e.id === row.id)
+                ? prev.map((e) => (e.id === row.id ? row : e))
+                : [row, ...prev];
+            });
           }
           if (payload.eventType === "UPDATE") {
             setEntries((prev) =>
@@ -559,8 +595,13 @@ function WorkLogPage() {
         "postgres_changes",
         { event: "*", schema: "public", table: "work_log_comments" },
         (payload: any) => {
+          // Same as entries: an in-flight poll predates this comment.
+          invalidateWorklogLoad();
           if (payload.eventType === "INSERT") {
-            setComments((prev) => [...prev, payload.new as Comment]);
+            setComments((prev) => {
+              const row = payload.new as Comment;
+              return prev.some((c) => c.id === row.id) ? prev : [...prev, row];
+            });
           }
           if (payload.eventType === "DELETE") {
             setComments((prev) => prev.filter((c) => c.id !== payload.old.id));
@@ -884,9 +925,11 @@ function WorkLogPage() {
       if (search && !e.content.toLowerCase().includes(search.toLowerCase())) return false;
       if (dateMode === "day" && dateValue && dayKey(e.created_at) !== dateValue) return false;
       if (dateMode === "month" && dateValue) {
-        const mk = `${dateValue}-01`.slice(0, 7);
-        const ek = e.created_at.slice(0, 7);
-        if (mk !== ek) return false;
+        // dateValue is "YYYY-MM" from the month picker. Compare against the
+        // entry's LOCAL day key (India time), not a slice of the UTC string -
+        // otherwise an entry posted just after local midnight on the 1st
+        // lands in the previous month.
+        if (dayKey(e.created_at).slice(0, 7) !== dateValue) return false;
       }
       if (overdueOnly && !(e.deadline && !e.completed_at && isOverdue(e.deadline))) return false;
       if (carryOverFilterIds && !carryOverFilterIds.has(e.id)) return false;
@@ -1464,7 +1507,7 @@ function WorkLogPage() {
             onChange={(e) => setFilterPriority(e.target.value as any)}
             className="w-auto! h-9! text-xs!"
           >
-            <option value="all">All PRIORITY_LIST</option>
+            <option value="all">All priorities</option>
             {PRIORITY_LIST.map((p) => (
               <option key={p.key} value={p.key}>
                 {p.label}

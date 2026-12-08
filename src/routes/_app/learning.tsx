@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { isTeamRole } from "@/lib/tnq/types";
 import {
   PageHeader,
@@ -325,7 +326,12 @@ function WorkspacePage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const [{ data: pjs }, { data: pgs }, { data: lps }, { data: pfs }] = await Promise.all([
+    const [
+      { data: pjs, error: pjsErr },
+      { data: pgs, error: pgsErr },
+      { data: lps, error: lpsErr },
+      { data: pfs, error: pfsErr },
+    ] = await Promise.all([
       supabase.from("projects").select("id,name,audience_type,status").order("name"),
       (supabase as any)
         .from("playgrounds")
@@ -335,10 +341,10 @@ function WorkspacePage() {
       (supabase as any).from("learning_path_items").select("*"),
       supabase.from("profiles").select("id,name,email"),
     ]);
-    setProjects((pjs as Project[]) ?? []);
-    setPlaygrounds((pgs as Playground[]) ?? []);
-    setLpItems((lps as LPItem[]) ?? []);
-    setProfiles((pfs as Profile[]) ?? []);
+    if (!anyFailed("projects", pjsErr)) setProjects((pjs as Project[]) ?? []);
+    if (!anyFailed("playgrounds", pgsErr)) setPlaygrounds((pgs as Playground[]) ?? []);
+    if (!anyFailed("learning_path_items", lpsErr)) setLpItems((lps as LPItem[]) ?? []);
+    if (!anyFailed("profiles", pfsErr)) setProfiles((pfs as Profile[]) ?? []);
     setAssignedProjectIds(null);
     setLoading(false);
     loadedOnce.current = true;

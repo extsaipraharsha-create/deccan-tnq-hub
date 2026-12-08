@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Card, Input, Badge, EmptyState, Button } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { Search, Users } from "lucide-react";
 
 type Profile = { id: string; name: string | null; email: string | null; photo_url: string | null };
@@ -43,14 +44,15 @@ function TeamPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
 
   const load = async () => {
-    const [{ data: p }, { data: r }, { data: pr }] = await Promise.all([
-      supabase.from("profiles").select("id,name,email,photo_url"),
-      supabase.from("user_roles").select("user_id,role,status"),
-      supabase.from("projects").select("*"),
-    ]);
-    setProfiles((p as any) ?? []);
-    setRoles((r as any) ?? []);
-    setProjects((pr as any) ?? []);
+    const [{ data: p, error: pErr }, { data: r, error: rErr }, { data: pr, error: prErr }] =
+      await Promise.all([
+        supabase.from("profiles").select("id,name,email,photo_url"),
+        supabase.from("user_roles").select("user_id,role,status"),
+        supabase.from("projects").select("*"),
+      ]);
+    if (!anyFailed("profiles", pErr)) setProfiles((p as any) ?? []);
+    if (!anyFailed("user_roles", rErr)) setRoles((r as any) ?? []);
+    if (!anyFailed("projects", prErr)) setProjects((pr as any) ?? []);
     setLoading(false);
   };
   useEffect(() => {

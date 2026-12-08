@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader, Card, Input, Badge, EmptyState } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { ScrollText } from "lucide-react";
 
 interface Row {
@@ -31,12 +32,12 @@ function AuditPage() {
   const [q, setQ] = useState("");
 
   const load = async () => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("activity_log")
       .select("*")
       .order("timestamp", { ascending: false })
       .limit(500);
-    setRows((data as Row[]) ?? []);
+    if (!anyFailed("activity_log", error)) setRows((data as Row[]) ?? []);
     setLoading(false);
   };
   useEffect(() => {

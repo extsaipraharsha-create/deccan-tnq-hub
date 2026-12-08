@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Megaphone, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 
 const DISMISS_KEY = "tnq_announcement_dismissed";
 
@@ -13,12 +14,14 @@ export function AnnouncementBanner() {
   const [text, setText] = useState<string | null>(null);
 
   async function load() {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("settings")
       .select("value")
       .eq("key", "announcement")
       .limit(1)
       .maybeSingle();
+    // A failed poll keeps the current banner instead of hiding it.
+    if (anyFailed("announcement", error)) return;
     setText((data?.value as string) ?? null);
   }
   useEffect(() => {

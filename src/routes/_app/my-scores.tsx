@@ -4,6 +4,7 @@ import { PageHeader, Card, EmptyState, Badge } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { Target, AlertCircle } from "lucide-react";
 
 interface Score {
@@ -29,7 +30,7 @@ function MyScoresPage() {
 
   const load = async () => {
     if (!user) return;
-    const [{ data: s }, { data: i }] = await Promise.all([
+    const [{ data: s, error: sErr }, { data: i, error: iErr }] = await Promise.all([
       supabase
         .from("quality_scores")
         .select("*")
@@ -41,8 +42,8 @@ function MyScoresPage() {
         .eq("contributor_id", user.id)
         .order("date", { ascending: false }),
     ]);
-    setScores((s as Score[]) ?? []);
-    setIssues((i as Issue[]) ?? []);
+    if (!anyFailed("quality_scores", sErr)) setScores((s as Score[]) ?? []);
+    if (!anyFailed("quality_issues", iErr)) setIssues((i as Issue[]) ?? []);
     setLoading(false);
   };
   useEffect(() => {

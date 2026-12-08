@@ -7,6 +7,7 @@ import { ReactionBar, type Reaction } from "@/components/tnq/ReactionBar";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { useActiveProfiles } from "@/lib/tnq/use-active-profiles";
 import { Plus, Trash2, Trophy } from "lucide-react";
 import { toast } from "sonner";
@@ -63,7 +64,12 @@ function RecognitionsPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const [{ data: p }, { data: r }, { data: rx }, { data: pr }] = await Promise.all([
+    const [
+      { data: p, error: pErr },
+      { data: r, error: rErr },
+      { data: rx, error: rxErr },
+      { data: pr, error: prErr },
+    ] = await Promise.all([
       (supabase as any)
         .from("recognition_posts")
         .select("*")
@@ -72,10 +78,10 @@ function RecognitionsPage() {
       (supabase as any).from("recognition_reactions").select("*"),
       supabase.from("profiles").select("id,name,email,photo_url").order("name"),
     ]);
-    setPosts((p as Post[]) ?? []);
-    setRecipients((r as Recipient[]) ?? []);
-    setReactions((rx as Reaction[]) ?? []);
-    setProfiles((pr as Prof[]) ?? []);
+    if (!anyFailed("recognition_posts", pErr)) setPosts((p as Post[]) ?? []);
+    if (!anyFailed("recognition_recipients", rErr)) setRecipients((r as Recipient[]) ?? []);
+    if (!anyFailed("recognition_reactions", rxErr)) setReactions((rx as Reaction[]) ?? []);
+    if (!anyFailed("profiles", prErr)) setProfiles((pr as Prof[]) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }

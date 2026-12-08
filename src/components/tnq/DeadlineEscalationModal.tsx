@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { Modal, Button, Select, Input, Textarea } from "@/components/tnq/ui";
 import { isTeamRole } from "@/lib/tnq/types";
 import { setEntryCompleted, type EntryType } from "@/lib/tnq/worklog-completion";
@@ -41,7 +42,7 @@ export function DeadlineEscalationModal() {
     if (!user || !canHaveDeadlines) return;
     const nowIso = new Date().toISOString();
     const inOneHour = new Date(Date.now() + SNOOZE_MS).toISOString();
-    const { data } = await (supabase as any)
+    const { data, error } = await (supabase as any)
       .from("work_log_entries")
       .select("id,content,deadline,entry_type,previous_entry_type")
       .eq("user_id", user.id)
@@ -50,6 +51,8 @@ export function DeadlineEscalationModal() {
       .lte("deadline", inOneHour)
       .or(`snoozed_until.is.null,snoozed_until.lt.${nowIso}`)
       .order("deadline", { ascending: true });
+    // A failed poll keeps the current queue instead of closing the popup.
+    if (anyFailed("deadline escalation queue", error)) return;
     setQueue((data as OverdueEntry[]) ?? []);
   }
   useEffect(() => {

@@ -4,6 +4,7 @@ import { PageHeader, Card, EmptyState, Badge, Button } from "@/components/tnq/ui
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { GraduationCap, Check } from "lucide-react";
 
 interface Path {
@@ -34,32 +35,38 @@ function MyLearningPage() {
   async function load() {
     if (!user) return;
     if (!loadedOnce.current) setLoading(true);
-    const { data: c } = await supabase
+    const { data: c, error: cErr } = await supabase
       .from("contributors")
       .select("learning_path_id")
       .eq("id", user.id)
       .maybeSingle();
+    // A failed lookup must not read as "no learning path assigned".
+    if (anyFailed("contributor learning path", cErr)) {
+      setLoading(false);
+      return;
+    }
     const pid = (c as any)?.learning_path_id;
     if (!pid) {
       setLoading(false);
       loadedOnce.current = true;
       return;
     }
-    const [{ data: p }, { data: m }, { data: pr }] = await Promise.all([
-      supabase.from("learning_paths").select("id,name").eq("id", pid).maybeSingle(),
-      supabase
-        .from("learning_path_modules")
-        .select("*")
-        .eq("learning_path_id", pid)
-        .order("order_index"),
-      supabase
-        .from("contributor_progress")
-        .select("module_id,status")
-        .eq("contributor_id", user.id),
-    ]);
-    setPath(p as Path | null);
-    setModules((m as Module[]) ?? []);
-    setProgress((pr as Progress[]) ?? []);
+    const [{ data: p, error: pErr }, { data: m, error: mErr }, { data: pr, error: prErr }] =
+      await Promise.all([
+        supabase.from("learning_paths").select("id,name").eq("id", pid).maybeSingle(),
+        supabase
+          .from("learning_path_modules")
+          .select("*")
+          .eq("learning_path_id", pid)
+          .order("order_index"),
+        supabase
+          .from("contributor_progress")
+          .select("module_id,status")
+          .eq("contributor_id", user.id),
+      ]);
+    if (!anyFailed("learning_paths", pErr)) setPath(p as Path | null);
+    if (!anyFailed("learning_path_modules", mErr)) setModules((m as Module[]) ?? []);
+    if (!anyFailed("contributor_progress", prErr)) setProgress((pr as Progress[]) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }

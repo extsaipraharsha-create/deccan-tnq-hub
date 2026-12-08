@@ -14,6 +14,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { useActiveProfiles } from "@/lib/tnq/use-active-profiles";
 import { Plus, Trash2, KeyRound } from "lucide-react";
 
@@ -48,12 +49,12 @@ function GrantsPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const [{ data: g }, { data: p }] = await Promise.all([
+    const [{ data: g, error: gErr }, { data: p, error: pErr }] = await Promise.all([
       supabase.from("resource_grants").select("*").order("granted_at", { ascending: false }),
       supabase.from("profiles").select("id,name,email").order("name"),
     ]);
-    setGrants((g as Grant[]) ?? []);
-    setProfiles((p as Prof[]) ?? []);
+    if (!anyFailed("resource_grants", gErr)) setGrants((g as Grant[]) ?? []);
+    if (!anyFailed("profiles", pErr)) setProfiles((p as Prof[]) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { useActiveProfiles } from "@/lib/tnq/use-active-profiles";
 import { isTeamRole } from "@/lib/tnq/types";
 import {
@@ -165,47 +166,57 @@ function ProjectDetail() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const { data: p } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
-    setProject(p as any);
-    setName((p as any)?.name ?? "");
-    setGiven((p as any)?.given_name ?? "");
-    const { data: l } = await (supabase.from("project_links" as any) as any)
+    // Each piece is replaced only when its own query succeeded - a failed
+    // project read would otherwise flash "not found" until the next poll.
+    const { data: p, error: pErr } = await supabase
+      .from("projects")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (!anyFailed("project", pErr)) {
+      setProject(p as any);
+      setName((p as any)?.name ?? "");
+      setGiven((p as any)?.given_name ?? "");
+    }
+    const { data: l, error: lErr } = await (supabase.from("project_links" as any) as any)
       .select("*")
       .eq("project_id", id);
-    setLinks((l as any) ?? []);
-    const { data: pr } = await supabase.from("profiles").select("id,name,email,photo_url");
-    setProfiles((pr as any) ?? []);
-    const { data: co } = await (supabase.from("project_co_owners" as any) as any)
+    if (!anyFailed("project_links", lErr)) setLinks((l as any) ?? []);
+    const { data: pr, error: prErr } = await supabase
+      .from("profiles")
+      .select("id,name,email,photo_url");
+    if (!anyFailed("profiles", prErr)) setProfiles((pr as any) ?? []);
+    const { data: co, error: coErr } = await (supabase.from("project_co_owners" as any) as any)
       .select("*")
       .eq("project_id", id);
-    setCoOwners((co as any) ?? []);
-    const { data: c } = await (supabase.from("contributors") as any)
+    if (!anyFailed("project_co_owners", coErr)) setCoOwners((co as any) ?? []);
+    const { data: c, error: cErr } = await (supabase.from("contributors") as any)
       .select("*")
       .contains("projects", [id]);
-    setContribs(c ?? []);
-    const { data: q } = await supabase
+    if (!anyFailed("contributors", cErr)) setContribs(c ?? []);
+    const { data: q, error: qErr } = await supabase
       .from("quality_issues")
       .select("*")
       .eq("project_id", id)
       .order("date", { ascending: false });
-    setIssues(q ?? []);
-    const { data: a } = await supabase
+    if (!anyFailed("quality_issues", qErr)) setIssues(q ?? []);
+    const { data: a, error: aErr } = await supabase
       .from("activity_log")
       .select("*")
       .eq("target", id)
       .order("timestamp", { ascending: false })
       .limit(100);
-    setActivity(a ?? []);
-    const { data: pg } = await (supabase as any)
+    if (!anyFailed("activity_log", aErr)) setActivity(a ?? []);
+    const { data: pg, error: pgErr } = await (supabase as any)
       .from("playgrounds")
       .select("id,name,is_live,access_url")
       .eq("project_id", id);
-    setPlaygrounds((pg as any) ?? []);
-    const { data: lp } = await (supabase as any)
+    if (!anyFailed("playgrounds", pgErr)) setPlaygrounds((pg as any) ?? []);
+    const { data: lp, error: lpErr } = await (supabase as any)
       .from("learning_path_items")
       .select("id,name,is_live,user_url")
       .eq("project_id", id);
-    setLearningPaths((lp as any) ?? []);
+    if (!anyFailed("learning_path_items", lpErr)) setLearningPaths((lp as any) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }
@@ -216,7 +227,8 @@ function ProjectDetail() {
   // Skip auto-refetch while the header form is open so it can't clobber
   // unsaved edits to name/given name mid-type.
   useAutoRefresh(() => {
-    if (!editHeader) load();
+    // Return the promise so the hook's in-flight guard spans the whole load.
+    if (!editHeader) return load();
   });
 
   async function saveHeader() {

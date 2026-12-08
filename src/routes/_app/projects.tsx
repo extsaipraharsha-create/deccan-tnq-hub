@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { isTeamRole } from "@/lib/tnq/types";
 import {
   Card,
@@ -112,33 +113,40 @@ function ProjectsPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("projects")
       .select("*")
       .order("created_at", { ascending: false });
-    setItems((data as any) ?? []);
-    const { data: smeRoles } = await supabase
+    if (!anyFailed("projects", error)) setItems((data as any) ?? []);
+    const { data: smeRoles, error: smeRolesErr } = await supabase
       .from("user_roles")
       .select("user_id,status")
       .in("role", ["super_admin", "tnq_team", "deccan_team"] as any);
-    const roleRows = smeRoles ?? [];
-    const ids = roleRows.map((r) => r.user_id).filter((id): id is string => id != null);
-    setActiveSmeIds(
-      new Set(
-        roleRows.filter((r) => r.status === "active" && r.user_id).map((r) => r.user_id as string),
-      ),
-    );
-    if (ids.length) {
-      const { data: profs } = await supabase
-        .from("profiles")
-        .select("id,name,email,photo_url")
-        .in("id", ids);
-      setSmes((profs ?? []) as any);
-    } else {
-      setSmes([]);
+    // SME ids/names depend on the role read - if it failed, keep both as-is.
+    if (!anyFailed("user_roles (SMEs)", smeRolesErr)) {
+      const roleRows = smeRoles ?? [];
+      const ids = roleRows.map((r) => r.user_id).filter((id): id is string => id != null);
+      setActiveSmeIds(
+        new Set(
+          roleRows
+            .filter((r) => r.status === "active" && r.user_id)
+            .map((r) => r.user_id as string),
+        ),
+      );
+      if (ids.length) {
+        const { data: profs, error: profsErr } = await supabase
+          .from("profiles")
+          .select("id,name,email,photo_url")
+          .in("id", ids);
+        if (!anyFailed("profiles (SMEs)", profsErr)) setSmes((profs ?? []) as any);
+      } else {
+        setSmes([]);
+      }
     }
-    const { data: co } = await (supabase as any).from("project_co_owners").select("*");
-    setCoOwners((co as CoOwner[]) ?? []);
+    const { data: co, error: coErr } = await (supabase as any)
+      .from("project_co_owners")
+      .select("*");
+    if (!anyFailed("project_co_owners", coErr)) setCoOwners((co as CoOwner[]) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }

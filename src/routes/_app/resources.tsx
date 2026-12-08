@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { isTeamRole } from "@/lib/tnq/types";
 import {
   PageHeader,
@@ -47,11 +48,11 @@ function ResourcesPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("resources")
       .select("*")
       .order("date", { ascending: false });
-    setItems((data as Resource[]) ?? []);
+    if (!anyFailed("resources", error)) setItems((data as Resource[]) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }

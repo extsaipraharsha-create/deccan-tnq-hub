@@ -14,6 +14,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { useActiveProfiles } from "@/lib/tnq/use-active-profiles";
 import { Plus, Trash2, ExternalLink, FolderInput } from "lucide-react";
 
@@ -54,14 +55,15 @@ function SourcesPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const [{ data: s }, { data: p }, { data: pr }] = await Promise.all([
-      supabase.from("admin_sources").select("*").order("created_at", { ascending: false }),
-      supabase.from("projects").select("id,name").order("name"),
-      supabase.from("profiles").select("id,name,email").order("name"),
-    ]);
-    setRows((s as Row[]) ?? []);
-    setProjects((p as Proj[]) ?? []);
-    setProfiles((pr as Prof[]) ?? []);
+    const [{ data: s, error: sErr }, { data: p, error: pErr }, { data: pr, error: prErr }] =
+      await Promise.all([
+        supabase.from("admin_sources").select("*").order("created_at", { ascending: false }),
+        supabase.from("projects").select("id,name").order("name"),
+        supabase.from("profiles").select("id,name,email").order("name"),
+      ]);
+    if (!anyFailed("admin_sources", sErr)) setRows((s as Row[]) ?? []);
+    if (!anyFailed("projects", pErr)) setProjects((p as Proj[]) ?? []);
+    if (!anyFailed("profiles", prErr)) setProfiles((pr as Prof[]) ?? []);
     setLoading(false);
     loadedOnce.current = true;
   }

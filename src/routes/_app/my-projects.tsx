@@ -4,6 +4,7 @@ import { PageHeader, Card, EmptyState, Badge } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/tnq/auth-context";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { FolderKanban } from "lucide-react";
 
 interface Proj {
@@ -20,22 +21,27 @@ function MyProjectsPage() {
 
   const load = async () => {
     if (!user) return;
-    const { data: c } = await supabase
+    const { data: c, error: cErr } = await supabase
       .from("contributors")
       .select("projects")
       .eq("id", user.id)
       .maybeSingle();
+    // A failed lookup must not read as "no projects assigned".
+    if (anyFailed("contributor projects", cErr)) {
+      setLoading(false);
+      return;
+    }
     const ids: string[] = (c as any)?.projects ?? [];
     if (ids.length === 0) {
       setRows([]);
       setLoading(false);
       return;
     }
-    const { data: p } = await supabase
+    const { data: p, error: pErr } = await supabase
       .from("projects")
       .select("id,name,description,status")
       .in("id", ids);
-    setRows((p as Proj[]) ?? []);
+    if (!anyFailed("projects", pErr)) setRows((p as Proj[]) ?? []);
     setLoading(false);
   };
   useEffect(() => {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader, Card, Input, Select, Badge, EmptyState, Button } from "@/components/tnq/ui";
 import { supabase } from "@/integrations/supabase/client";
 import { useAutoRefresh } from "@/lib/tnq/use-auto-refresh";
+import { anyFailed } from "@/lib/tnq/query-result";
 import { Users2 } from "lucide-react";
 
 interface Row {
@@ -33,33 +34,42 @@ function ContributorsPage() {
 
   async function load() {
     if (!loadedOnce.current) setLoading(true);
-    const [{ data: c }, { data: p }, { data: ur }] = await Promise.all([
-      supabase.from("contributors").select("*"),
-      supabase.from("profiles").select("id,name,email"),
-      // "deccan_team" isn't in the generated role enum yet - cast, same
-      // convention used elsewhere for values ahead of the schema cache.
-      supabase
-        .from("user_roles")
-        .select("user_id,role,status")
-        .in("role", ["tnq_team", "deccan_team", "super_admin"] as any),
-    ]);
-    const pmap = new Map(((p as Prof[]) ?? []).map((x) => [x.id, x]));
-    setProfiles((p as Prof[]) ?? []);
-    // SME assignment picker: a suspended SME should drop out even though
-    // their role row still matches - only an active one can be assigned.
-    setSmes(
-      ((ur as any[]) ?? [])
-        .filter((x) => x.status === "active")
-        .map((x) => pmap.get(x.user_id))
-        .filter(Boolean) as Prof[],
-    );
-    setRows(
-      ((c as Row[]) ?? []).map((r) => ({
-        ...r,
-        name: pmap.get(r.id)?.name,
-        email: pmap.get(r.id)?.email,
-      })),
-    );
+    const [{ data: c, error: cErr }, { data: p, error: pErr }, { data: ur, error: urErr }] =
+      await Promise.all([
+        supabase.from("contributors").select("*"),
+        supabase.from("profiles").select("id,name,email"),
+        // "deccan_team" isn't in the generated role enum yet - cast, same
+        // convention used elsewhere for values ahead of the schema cache.
+        supabase
+          .from("user_roles")
+          .select("user_id,role,status")
+          .in("role", ["tnq_team", "deccan_team", "super_admin"] as any),
+      ]);
+    // Rows and the SME picker are joined with profile names, so a failed
+    // profiles read keeps everything as-is rather than showing nameless rows.
+    if (!anyFailed("contributors (profiles)", pErr)) {
+      const pmap = new Map(((p as Prof[]) ?? []).map((x) => [x.id, x]));
+      setProfiles((p as Prof[]) ?? []);
+      // SME assignment picker: a suspended SME should drop out even though
+      // their role row still matches - only an active one can be assigned.
+      if (!anyFailed("user_roles", urErr)) {
+        setSmes(
+          ((ur as any[]) ?? [])
+            .filter((x) => x.status === "active")
+            .map((x) => pmap.get(x.user_id))
+            .filter(Boolean) as Prof[],
+        );
+      }
+      if (!anyFailed("contributors", cErr)) {
+        setRows(
+          ((c as Row[]) ?? []).map((r) => ({
+            ...r,
+            name: pmap.get(r.id)?.name,
+            email: pmap.get(r.id)?.email,
+          })),
+        );
+      }
+    }
     setLoading(false);
     loadedOnce.current = true;
   }
